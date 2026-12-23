@@ -407,6 +407,7 @@
 </header>
 <nav class="toolbar" aria-label="Memory book actions">
     <button class="btn primary" id="addBtn">＋ Add a memory</button>
+    <button class="btn" id="exportBtn" title="Make an index.html with all memories built in">⬆ Export for website</button>
     <button class="btn" id="lockBtn" title="Lock the book">🔒 Lock</button>
     <button class="btn theme-btn" id="themeBtn" aria-pressed="false">🌙 Dark mode</button>
 </nav>
@@ -467,6 +468,7 @@
         </div>
     </article>
 </div>
+<script id="bookData" type="application/json">null</script>
 <script>
     const starter = [
         {title:"The beginning",date:"",story:"I don't know if you remember every little detail of this day, but I do. There was something about this moment that I wanted to keep. Looking back at it reminds me how one small moment can become the start of a beautiful memory.",photos:[],tilt:"-1deg"},
@@ -494,15 +496,24 @@
         delete m.photo;
         return m;
     }
+    /* ---------- built-in book (exported for the website) ---------- */
+    let BUILT=null,source="starter";
+    try{BUILT=JSON.parse(document.getElementById("bookData").textContent||"null")}catch(e){BUILT=null}
+    function baseVer(){try{return localStorage.getItem("plBaseVersion")}catch(e){return null}}
+    function useBuilt(hasLocal){return !!BUILT&&(!hasLocal||String(baseVer())!==String(BUILT.version))}
+    function markBase(){if(BUILT)try{localStorage.setItem("plBaseVersion",String(BUILT.version))}catch(e){}}
     function fixRatios(){
         const todo=[];
         memories.forEach(m=>m.photos.forEach(p=>{if(!p.r)todo.push(new Promise(res=>{const im=new Image();im.onload=()=>{p.r=(im.naturalHeight/im.naturalWidth)||1;res()};im.onerror=()=>{p.r=1;res()};im.src=p.src}))}));
-        if(todo.length)Promise.all(todo).then(()=>{persist();render()});
+        if(todo.length)Promise.all(todo).then(()=>{if(source==="local")persist();render()});
     }
     function load(){
-        try{memories=JSON.parse(localStorage.getItem("ourLittleUniverse")||"null")||structuredClone(starter)}catch(e){memories=starter.map(x=>({...x,photos:[]}))}
+        let local=null;try{local=JSON.parse(localStorage.getItem("ourLittleUniverse")||"null")}catch(e){local=null}
+        if(useBuilt(!!local)&&Array.isArray(BUILT.memories)){memories=JSON.parse(JSON.stringify(BUILT.memories));source="built"}
+        else if(local){memories=local;source="local"}
+        else{memories=starter.map(x=>({...x,photos:[]}));source="starter"}
         memories=memories.map(normalize);
-        render();fixRatios();migrateMusic();
+        render();fixRatios();if(source==="local")migrateMusic();
     }
     /* ---------- music storage (IndexedDB: holds big files) ---------- */
     let dbP=null;
@@ -518,7 +529,7 @@
     function newId(){return "m"+Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
     function migrateMusic(){const old=memories.filter(m=>typeof m.music==="string"&&m.music.startsWith("data:"));if(!old.length)return;
         Promise.all(old.map(m=>fetch(m.music).then(r=>r.blob()).then(b=>{const id=newId();return musicPut(id,b,"music.mp3").then(()=>{m.musicId=id;m.musicName=m.musicName||"Saved music";delete m.music})}).catch(()=>{}))).then(()=>persist())}
-    function persist(){try{localStorage.setItem("ourLittleUniverse",JSON.stringify(memories));return true}catch(e){alert("This browser has run out of space. Try fewer or smaller photos, or remove some from other memories.");return false}}
+    function persist(){try{localStorage.setItem("ourLittleUniverse",JSON.stringify(memories));markBase();source="local";return true}catch(e){alert("This browser has run out of space. Try fewer or smaller photos, or remove some from other memories.");return false}}
 
     /* ---------- layouts ---------- */
     function colCount(n){let c=n<=1?1:n===2?2:n===4?2:3;return isNarrow()?Math.min(c,2):c}
@@ -692,8 +703,9 @@
     $("letterNight").innerHTML=nightHTML({stars:22,shoots:2,maxY:45,shootY:20,len:120,dist:380,every:7,mist:2});
     /* ---------- collage ---------- */
     let gallery=[],lbIndex=0,lbList=[],lbMode="gallery",lbName="moment";
-    function loadGallery(){try{gallery=JSON.parse(localStorage.getItem("ourLittleGallery")||"[]")}catch(e){gallery=[]}renderGallery()}
-    function saveGallery(){try{localStorage.setItem("ourLittleGallery",JSON.stringify(gallery));return true}catch(e){alert("This browser has run out of space for photos. Try removing some photos first.");return false}}
+    function loadGallery(){let local=null;try{local=JSON.parse(localStorage.getItem("ourLittleGallery")||"null")}catch(e){local=null}
+        if(useBuilt(!!local)&&Array.isArray(BUILT.gallery))gallery=JSON.parse(JSON.stringify(BUILT.gallery));else gallery=local||[];renderGallery()}
+    function saveGallery(){try{localStorage.setItem("ourLittleGallery",JSON.stringify(gallery));markBase();return true}catch(e){alert("This browser has run out of space for photos. Try removing some photos first.");return false}}
     function renderGallery(){
         const g=$("collageGrid");g.innerHTML="";
         gallery.forEach((p,j)=>{const b=document.createElement("button");b.type="button";b.className="c-tile";b.style.setProperty("--t",(((j*37)%7)-3)*0.6+"deg");b.setAttribute("aria-label","Open photo "+(j+1));
@@ -713,6 +725,41 @@
     $("lbRemove").onclick=()=>{if(!confirm("Remove this photo from the collage?"))return;gallery.splice(lbIndex,1);saveGallery();renderGallery();lbList=gallery;if(gallery.length)showLb();else closeLightbox()};
     document.addEventListener("keydown",e=>{if(!$("lightbox").classList.contains("open"))return;if(e.key==="Escape")closeLightbox();else if(e.key==="ArrowLeft"){lbIndex--;showLb()}else if(e.key==="ArrowRight"){lbIndex++;showLb()}});
     (function(){let x0=null;const lb=$("lightbox");lb.addEventListener("touchstart",e=>{x0=e.touches[0].clientX},{passive:true});lb.addEventListener("touchend",e=>{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>50){lbIndex+=dx<0?1:-1;showLb()}})})();
+    /* ---------- export for website ---------- */
+    function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)})}
+    async function pageSource(){
+        try{const r=await fetch(location.href.split("#")[0],{cache:"no-store"});if(r.ok){const t=await r.text();if(t.includes('id="bookData"'))return t}}catch(e){}
+        // fallback (e.g. opened from a file): rebuild a clean copy of this page
+        const c=document.documentElement.cloneNode(true);c.removeAttribute("class");
+        ["grid","collageGrid","thumbs","letterGallery","pagePetals","pageFireflies","pageNight","fireflies","letterPetals","letterNight","letterSprig","letterTitle","letterText"].forEach(id=>{const el=c.querySelector("#"+id);if(el)el.innerHTML=""});
+        c.querySelectorAll(".open").forEach(el=>el.classList.remove("open"));const b=c.querySelector("body");if(b)b.removeAttribute("class");
+        c.querySelectorAll("audio").forEach(a=>a.removeAttribute("src"));
+        return "<!DOCTYPE html>\n"+c.outerHTML;
+    }
+    $("exportBtn").onclick=async()=>{
+        const btn=$("exportBtn"),label=btn.textContent;btn.disabled=true;btn.textContent="Preparing…";
+        try{
+            const out=[];
+            for(const m of memories){
+                const o={title:m.title,story:m.story,photos:m.photos.map(p=>({src:p.src,r:p.r||1})),tilt:m.tilt};
+                if(m.musicId){let blob=memCache[m.musicId];if(!blob){try{blob=await musicGet(m.musicId)}catch(e){blob=null}}if(blob){o.music=await blobToDataURL(blob);o.musicName=m.musicName||""}}
+                else if(m.music){o.music=m.music;o.musicName=m.musicName||""}
+                out.push(o);
+            }
+            const data={version:Date.now(),memories:out,gallery:gallery.map(p=>({src:p.src,r:p.r||1}))};
+            const json=JSON.stringify(data).replace(/</g,"\\u003c");
+            let src=await pageSource();
+            const re=/(<script id="bookData" type="application\/json">)[\s\S]*?(<\/script>)/;
+            if(!re.test(src))throw new Error("no data slot");
+            src=src.replace(re,(_,a,b)=>a+json+b);
+            const file=new Blob([src],{type:"text/html"});
+            const mb=file.size/1048576;
+            const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download="index.html";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+            try{localStorage.setItem("plBaseVersion",String(data.version))}catch(e){}
+            alert("Your book is saved as index.html ("+mb.toFixed(1)+" MB).\n\nUpload it to your pera_dias repo on GitHub, replacing the old index.html. After Vercel updates, everyone who opens the link will see these memories, photos and songs."+(mb>24?"\n\nNote: the file is over GitHub's 25 MB upload limit for the website. Remove a song or some photos, then export again.":""));
+        }catch(e){alert("Sorry, the export didn't work: "+(e&&e.message||e))}
+        btn.disabled=false;btn.textContent=label;
+    };
     /* ---------- theme ---------- */
     function syncTheme(){const d=document.documentElement.classList.contains("dark");const b=$("themeBtn");b.textContent=d?"☀️ Light mode":"🌙 Dark mode";b.setAttribute("aria-pressed",d);document.querySelector('meta[name="theme-color"]').content=d?"#15102e":"#72558f"}
     $("themeBtn").onclick=()=>{const d=document.documentElement.classList.toggle("dark");try{localStorage.setItem("plTheme",d?"dark":"light")}catch(e){}syncTheme()};
